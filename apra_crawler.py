@@ -514,8 +514,125 @@ def main():
 # The if __name__ == "__main__": block should follow directly.
 
 def convert_html_to_markdown(html_content: str) -> str:
-    """Converts a string of HTML content to Markdown."""
-    return markdownify.markdownify(html_content)
+    """
+    Converts a string of HTML content to Markdown with enhanced structure preservation.
+    """
+    from bs4 import BeautifulSoup, NavigableString, Tag
+    
+    soup = BeautifulSoup(html_content, 'html.parser')
+    
+    def process_element(element, indent_level=0):
+        """Recursively process elements to preserve structure."""
+        if isinstance(element, NavigableString):
+            return str(element).strip()
+        
+        if not isinstance(element, Tag):
+            return ""
+        
+        result = []
+        
+        # Check for list-item classes to preserve indentation
+        classes = element.get('class', [])
+        list_item_level = None
+        for class_name in classes:
+            if 'list-item-' in class_name:
+                match = re.search(r'list-item-(\d+)', class_name)
+                if match:
+                    list_item_level = int(match.group(1))
+                    break
+        
+        # Handle headings
+        if element.name in ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']:
+            level = int(element.name[1])
+            heading_text = element.get_text(strip=True)
+            return "\n" + "#" * level + " " + heading_text + "\n"
+        
+        # Handle paragraphs and divs with list-item classes
+        if element.name in ['div', 'p'] and list_item_level is not None:
+            text = element.get_text(strip=True)
+            if text:
+                # Check if text starts with a number/letter pattern
+                patterns = [
+                    (r'^(\d+)\.\s+(.*)$', r'\1. \2'),  # Numeric: "1. text" -> "1. text"
+                    (r'^\(([a-z])\)\s+(.*)$', r'(\1) \2'),  # Lower alpha: "(a) text" -> "(a) text"
+                    (r'^\(([ivx]+)\)\s+(.*)$', r'(\1) \2'),  # Roman: "(i) text" -> "(i) text"
+                ]
+                
+                for pattern, replacement in patterns:
+                    match = re.match(pattern, text, re.DOTALL)
+                    if match:
+                        # Found numbered text, preserve it with indentation
+                        indent = "  " * list_item_level
+                        return "\n" + indent + re.sub(pattern, replacement, text) + "\n"
+                
+                # No numbering found, add indentation marker
+                if list_item_level == 0:
+                    return "\n• " + text + "\n"
+                elif list_item_level == 1:
+                    return "\n  ◦ " + text + "\n"
+                elif list_item_level == 2:
+                    return "\n    ▪ " + text + "\n"
+                else:
+                    return "\n" + "  " * (list_item_level + 1) + "• " + text + "\n"
+        
+        # Handle tables
+        if element.name == 'table':
+            # Use markdownify for table conversion
+            import markdownify
+            return "\n" + markdownify.markdownify(str(element), heading_style="ATX") + "\n"
+        
+        # Handle lists
+        if element.name == 'ul':
+            for li in element.find_all('li', recursive=False):
+                result.append("- " + li.get_text(strip=True))
+            return "\n" + "\n".join(result) + "\n" if result else ""
+        
+        if element.name == 'ol':
+            for i, li in enumerate(element.find_all('li', recursive=False), 1):
+                result.append(f"{i}. " + li.get_text(strip=True))
+            return "\n" + "\n".join(result) + "\n" if result else ""
+        
+        # Handle emphasis
+        if element.name in ['strong', 'b']:
+            return "**" + element.get_text(strip=True) + "**"
+        
+        if element.name in ['em', 'i']:
+            return "*" + element.get_text(strip=True) + "*"
+        
+        # Handle links
+        if element.name == 'a':
+            href = element.get('href', '')
+            text = element.get_text(strip=True)
+            if href and not href.startswith('#'):
+                return f"[{text}]({href})"
+            return text
+        
+        # Handle line breaks and horizontal rules
+        if element.name == 'br':
+            return "\n"
+        if element.name == 'hr':
+            return "\n---\n"
+        
+        # For other elements, process children
+        for child in element.children:
+            child_result = process_element(child, indent_level)
+            if child_result:
+                result.append(child_result)
+        
+        return "".join(result)
+    
+    # Process the soup
+    markdown = process_element(soup)
+    
+    # Clean up excessive newlines
+    markdown = re.sub(r'\n{3,}', '\n\n', markdown)
+    
+    # Fallback to markdownify if our custom conversion fails
+    if not markdown.strip():
+        import markdownify
+        markdown = markdownify.markdownify(html_content, heading_style="ATX")
+    
+    return markdown
 
 if __name__ == "__main__":
     # Ensure csv and time are imported if main() relies on them being in global scope
